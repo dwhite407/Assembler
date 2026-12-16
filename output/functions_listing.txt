@@ -1,4 +1,4 @@
-SIC/XE assembly listing for c:\Users\Drew\Downloads\Assembler\input\functions.txt
+SIC/XE assembly listing for C:\Users\Drew\Downloads\Assembler\input\functions.txt
 
 LINE    LOC    SYMBOL    OPERATION  OPERAND     OBJECT CODE  COMMENT
 ----------------------------------------------------------------------------------------

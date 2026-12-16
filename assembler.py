@@ -308,8 +308,14 @@ def parse_line(line_text, line_number, macro_names):
 
 # Read the input file into a list of lines
 def read_source_file(input_path):
-    with open(input_path, "r", encoding="utf-8", errors="replace") as source_file:
-        return source_file.read().splitlines()
+    with open(input_path, "rb") as source_file:
+        source_bytes = source_file.read()
+    # Some text editors save files as UTF-16 or add a marker to the front
+    if source_bytes.startswith(b"\xff\xfe") or source_bytes.startswith(b"\xfe\xff"):
+        text = source_bytes.decode("utf-16", errors="replace")
+    else:
+        text = source_bytes.decode("utf-8-sig", errors="replace")
+    return text.splitlines()
 
 
 # MACROS
@@ -388,7 +394,12 @@ def read_macro_definition(header, raw_lines, line_index, macro_state, output, er
             report_error(body_statement, "Nested macro definitions are not supported", errors)
             continue
         for reference in find_parameter_references(line_text):
-            if reference not in parameters:
+            # X&ID1 is allowed when &ID is a parameter, it becomes XA1
+            is_parameter = False
+            for parameter in parameters:
+                if reference.startswith(parameter):
+                    is_parameter = True
+            if not is_parameter:
                 report_error(body_statement, f"'{reference}' is not a parameter of macro {macro_name}", errors)
         body.append(line_text)
 
@@ -436,8 +447,7 @@ def match_macro_arguments(macro_name, definition, operand_text):
             if parameter in definition["defaults"]:
                 argument_values[parameter] = definition["defaults"][parameter]
             else:
-                raise AssemblerError(f"Missing argument for parameter {parameter} "
-                                     f"of macro {macro_name}")
+                argument_values[parameter] = "" # Arguments can be left off the end
     return argument_values
 
 
@@ -481,6 +491,8 @@ def expand_macro_call(call_statement, macro_state, output, errors, depth):
         body_line_number += 1
         expanded_text = body_text
         for parameter in parameter_names:
+            # &ID->1 joins the argument and the 1
+            expanded_text = expanded_text.replace(parameter + "->", argument_values[parameter])
             expanded_text = expanded_text.replace(parameter, argument_values[parameter])
         expanded_text = expanded_text.replace("$", "$" + unique_prefix)
 
@@ -552,9 +564,23 @@ def byte_constant_to_hex(constant):
     raise AssemblerError(f"Invalid constant '{constant}' (expected C'...' or X'...')")
 
 
+# Add a 0 if there is an odd number of hex digits, so X'100' is X'0100'
+def pad_odd_hex_digits(constant):
+    if constant[:2].upper() == "X'" and constant.endswith("'"):
+        digits = constant[2:-1]
+        if len(digits) % 2 != 0:
+            return "X'0" + digits + "'"
+    return constant
+
+
 # Convert a literal to hex
 def literal_to_hex(literal):
     constant = literal[1:]
+    if constant.startswith("-") and constant[1:].isdigit():
+        value = int(constant)
+        if value < -0x800000:
+            raise AssemblerError(f"Literal {literal} does not fit in one word")
+        return format(value & 0xFFFFFF, "06X")
     if constant.isdigit():
         value = int(constant)
         if value > 0xFFFFFF:
@@ -623,7 +649,13 @@ def evaluate_expression(expression, section, pass_number, current_location, curr
             term_block = None
         elif is_valid_symbol(term):
             term_value, term_kind, term_block = look_up_symbol(term, section, pass_number)
-        elif term[:2].upper() in ["X'", "C'"]:
+        elif term[:2].upper() == "X'":
+            # X'100' without '=' is just a number written in hex
+            digits = pad_odd_hex_digits(term)
+            term_value = int(byte_constant_to_hex(digits), 16)
+            term_kind = "absolute"
+            term_block = None
+        elif term[:2].upper() == "C'":
             raise AssemblerError(f"Constant {term} needs '=' in front to be a literal (={term})")
         else:
             raise AssemblerError(f"Invalid term '{term}' in expression '{expression}' "
@@ -743,20 +775,23 @@ def define_symbol(section, name, value, block_number, statement, errors):
     section["SYMTAB"][name] = {"value": value, "block": block_number, "line": statement["display_line"]}
 
 
-# Add a 0 if there is an odd number of hex digits, so X'100' is X'0100'
-def pad_odd_hex_literal(literal):
-    if literal[1:3].upper() == "X'" and literal.endswith("'"):
-        digits = literal[3:-1]
-        if len(digits) % 2 != 0:
-            return "=X'0" + digits + "'"
-    return literal
-
-
 # Add a literal to the list if it is not already there
 def add_literal(section, literal, statement, warnings):
     pending = section["pending_literals"]
-    if literal not in pending:
-        padded_literal = pad_odd_hex_literal(literal)
+    if literal == "=*":
+        # =* is the location of this line, so every =* needs its own literal
+        literal = f"=* line {statement['display_line']}"
+        pending[literal] = {
+            "name": "=*",
+            "value": "000000",
+            "length": 3,
+            "block": None,
+            "location": None,
+            "address": None,
+            "location_statement": statement,
+        }
+    elif literal not in pending:
+        padded_literal = "=" + pad_odd_hex_digits(literal[1:])
         value_hex = literal_to_hex(padded_literal)
         if padded_literal != literal:
             report_warning(statement, f"{literal} has an odd number of hex digits; "
@@ -784,7 +819,7 @@ def place_literal_pool(section, line_label, output):
         literal_statement["display_line"] = ""
         literal_statement["kind"] = "literal"
         literal_statement["label"] = "*"
-        literal_statement["operation"] = literal
+        literal_statement["operation"] = entry["name"]
         literal_statement["section"] = section
         literal_statement["block"] = block["number"]
         literal_statement["location"] = block["location_counter"]
@@ -937,7 +972,11 @@ def process_statement_pass_1(statement, section, output, errors, warnings):
                 raise AssemblerError("WORD requires an operand")
             size = 3
         elif operation == "BYTE":
-            size = len(byte_constant_to_hex(statement["operand"])) // 2
+            padded_constant = pad_odd_hex_digits(statement["operand"])
+            size = len(byte_constant_to_hex(padded_constant)) // 2
+            if padded_constant != statement["operand"]:
+                report_warning(statement, f"{statement['operand']} has an odd number of hex digits; "
+                               f"assembled as {padded_constant}", warnings)
         elif operation == "RESW":
             size = 3 * evaluate_count(statement, section) # 3 bytes for each word
         elif operation == "RESB":
@@ -1066,6 +1105,11 @@ def pass_1(statements, default_program_name, errors, warnings, auto_ltorg):
 
         if (auto_ltorg and not program_has_ltorg and operation in ["RESW", "RESB"]
                 and len(section["pending_literals"]) > 0):
+            note = new_statement(statement["line_number"], "")
+            note["display_line"] = ""
+            note["kind"] = "comment"
+            note["comment"] = ". No LTORG in the program, so the literals are placed here to be in range"
+            output.append(note)
             count = place_literal_pool(section, statement["line_number"], output)
             report_warning(statement, f"--auto-ltorg: {count} literal(s) placed before this "
                            "statement (nonstandard; the source has no LTORG)", warnings)
@@ -1296,6 +1340,12 @@ def pass_2(sections, end_statement, errors):
             operation = statement["operation"]
             try:
                 if statement["kind"] == "literal":
+                    if statement["operation"] == "=*":
+                        # The value is an address, so it needs a modification record
+                        literal_address = statement["literal"]["location_statement"]["address"]
+                        statement["literal"]["value"] = format(literal_address, "06X")
+                        add_modification_record(section, statement["address"], 6, "+",
+                                                section["name"] if use_symbol_names else "")
                     statement["object_code"] = statement["literal"]["value"]
                 elif statement["kind"] == "macro_call":
                     pass
@@ -1309,7 +1359,7 @@ def pass_2(sections, end_statement, errors):
                         statement["object_code"] = assemble_format_3_or_4(
                             statement, section, base_register_value, use_symbol_names)
                 elif operation == "BYTE":
-                    statement["object_code"] = byte_constant_to_hex(statement["operand"])
+                    statement["object_code"] = byte_constant_to_hex(pad_odd_hex_digits(statement["operand"]))
                 elif operation == "WORD":
                     statement["object_code"] = assemble_word(statement, section, use_symbol_names)
                 elif operation == "BASE":
@@ -1552,7 +1602,8 @@ def assemble_lines(raw_lines, program_name, auto_ltorg=False, ltorg_fallback=Tru
         for warning in retry["warnings"]:
             if "--auto-ltorg" in warning:
                 literals_were_moved = True
-        if literals_were_moved and len(retry["errors"]) == 0:
+        # Also use it if it has fewer errors, so only the real errors are shown
+        if literals_were_moved and len(retry["errors"]) < len(result["errors"]):
             retry["warnings"].insert(0, f"Standard assembly failed with {len(result['errors'])} error(s) "
                                      "because literals placed at END were out of range; "
                                      "used the automatic literal pool instead")

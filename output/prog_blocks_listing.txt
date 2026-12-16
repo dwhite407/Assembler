@@ -1,4 +1,4 @@
-SIC/XE assembly listing for c:\Users\Drew\Downloads\Assembler\input\prog_blocks.txt
+SIC/XE assembly listing for C:\Users\Drew\Downloads\Assembler\input\prog_blocks.txt
 
 LINE    LOC    BLOCK  SYMBOL    OPERATION  OPERAND        OBJECT CODE  COMMENT
 --------------------------------------------------------------------------------------------------

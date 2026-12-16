@@ -283,12 +283,11 @@ class HandVerifiedProgramTests(unittest.TestCase):
             if fallback_off["errors"] == []:
                 self.assertEqual(fallback_on["object_program"], fallback_off["object_program"], file_name)
 
-    def test_fallback_not_used_when_other_errors_remain(self):
+    def test_only_real_errors_are_shown(self):
         source = "\n".join(["A\tSTART\t0", "\tLDA\t=C'EOF'", "\tLDA\tNOPE",
                             "BUF\tRESB\t4096", "\tEND"])
         result = assemble_text(source)
-        self.assertIn("Undefined symbol 'NOPE'", all_errors(result))
-        self.assertIn("out of PC-relative range", all_errors(result))
+        self.assertEqual(result["errors"], ["Line 3: Undefined symbol 'NOPE'"])
         self.assertEqual(result["object_program"], [])
 
 
@@ -307,9 +306,18 @@ class EditedMacroTests(unittest.TestCase):
         self.assertIn(("0023", "1B2045"), location_and_object_codes(result))
         self.assertIn(("006B", "0100"), location_and_object_codes(result))
 
-    def test_missing_equals_sign_gives_helpful_error(self):
-        result = self.assemble_with_line("\tADD\tX'100'")
-        self.assertIn("needs '=' in front", all_errors(result))
+    def test_hex_number_without_equals_sign(self):
+        for line in ["\tADD\tX'100'", "\tADD X'100'"]:
+            result = self.assemble_with_line(line)
+            self.assertEqual(result["errors"], [])
+            self.assertIn(("0023", "1B0100"), location_and_object_codes(result))
+
+    def test_other_hex_and_negative_numbers(self):
+        source = "\n".join(["A\tSTART\t0", "\tADD\t#X'100'", "\tADD\t=-1", "\t+ADD\tX'1000'",
+                            "W\tWORD\tX'10'", "B\tBYTE\tX'100'", "\tEND"])
+        result = assemble_text(source)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(object_codes(result), ["190100", "1B2009", "1B101000", "000010", "0100", "FFFFFF"])
 
 
 class InstructionFormatTests(unittest.TestCase):
@@ -421,6 +429,12 @@ class InstructionFormatTests(unittest.TestCase):
             ("000F", "032000"), ("0012", "454F46")])
         self.assertEqual(len(result["sections"][0]["LITTAB"]), 3)
 
+    def test_current_location_literal(self):
+        result = assemble_text("\n".join(["L\tSTART\t1000", "\tLDB\t=*", "\tLDA\t=*", "\tEND"]))
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(object_codes(result), ["6B2003", "032003", "001000", "001003"])
+        self.assertEqual([r for r in result["object_program"] if r[0] == "M"], ["M^001006^06", "M^001009^06"])
+
     def test_long_constant_is_split_across_text_records(self):
         result = assemble_text("A\tSTART\t0\nS\tBYTE\tC'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'\n\tEND")
         self.assertEqual(result["errors"], [])
@@ -486,8 +500,22 @@ class MacroTests(unittest.TestCase):
 
     def test_wrong_number_of_arguments(self):
         source = "M\tSTART\t0\nTWOARG\tMACRO\t&A,&B\n\tCLEAR\t&A\n\tMEND\n\tTWOARG\t{}\n\tEND"
-        self.assertIn("Missing argument for parameter &B", all_errors(assemble_text(source.format("A"))))
+        self.assertEqual(assemble_text(source.format("A"))["errors"], []) # &B can be left off
         self.assertIn("Too many arguments", all_errors(assemble_text(source.format("A,B,C"))))
+
+    def test_joining_parameters(self):
+        source = "\n".join(["M\tSTART\t0", "SUM\tMACRO\t&ID", "\tLDA\tX&ID1", "\tADD\tX&ID->2", "\tMEND",
+                            "\tSUM\tA", "XA1\tWORD\t1", "XA2\tWORD\t2", "\tEND"])
+        result = assemble_text(source)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(object_codes(result), ["032003", "1B2003", "000001", "000002"])
+
+    def test_joining_with_similar_names(self):
+        source = "\n".join(["M\tSTART\t0", "SUM\tMACRO\t&ID,&ID1", "\tLDA\tX&ID->1", "\tADD\tX&ID1", "\tMEND",
+                            "\tSUM\tA,B", "XA1\tWORD\t1", "XB\tWORD\t2", "\tEND"])
+        result = assemble_text(source)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(object_codes(result), ["032003", "1B2003", "000001", "000002"])
 
     def test_missing_mend(self):
         result = assemble_text("M\tSTART\t0\nX\tMACRO\n\tRSUB\n")
@@ -517,7 +545,6 @@ class ErrorTests(unittest.TestCase):
         self.check_error(["\t+CLEAR\tX"], "'+' (format 4) cannot be used with CLEAR")
 
     def test_invalid_byte_constants(self):
-        self.check_error(["B\tBYTE\tX'F'"], "odd number of hex digits")
         self.check_error(["B\tBYTE\tX'GG'"], "Invalid hexadecimal digit")
         self.check_error(["B\tBYTE\tZ'12'"], "Invalid constant")
 
@@ -573,6 +600,18 @@ class FileTests(unittest.TestCase):
             ok = assembler.assemble_file(os.path.join(output_directory, "nope.txt"),
                                          output_directory, False, False)
             self.assertFalse(ok)
+
+    def test_files_saved_by_different_editors(self):
+        source = "A\tSTART\t0\n\tADD\tX'100'\n\tEND\n"
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "edited.txt")
+            for encoding in ["utf-8", "utf-8-sig", "utf-16"]:
+                for line_ending in ["\n", "\r\n", "\r"]:
+                    with open(path, "wb") as source_file:
+                        source_file.write(source.replace("\n", line_ending).encode(encoding))
+                    result = assembler.assemble_lines(assembler.read_source_file(path), "TEST")
+                    self.assertEqual(result["errors"], [])
+                    self.assertEqual(object_codes(result), ["1B0100"])
 
     def test_output_files_are_written(self):
         with tempfile.TemporaryDirectory() as output_directory:
