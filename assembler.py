@@ -1,5 +1,6 @@
 # SIC/XE Assembler
 # CSCI-C 335 Computer Structures
+# Drew White and Rifaya Riazuddeen
 # Run one file: python assembler.py input/basic.txt
 # Run all files: python assembler.py --all
 
