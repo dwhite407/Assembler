@@ -1,0 +1,87 @@
+===== Control section COPY: start 000000, length 001071 =====
+
+LOCCTR    LABEL     OPCODE    OPERAND   
+0000      COPY      START     0
+0000      FIRST     STL       RETADR
+0003      CLOOP     JSUB      RDREC
+0006                LDA       LENGTH
+0009                COMP      #0
+000C                JEQ       ENDFIL
+000F                JSUB      WRREC
+0012                J         CLOOP
+0015      ENDFIL    LDA       =C'EOF'
+0018                STA       BUFFER
+001B                LDA       #3
+001E                STA       LENGTH
+0021                JSUB      WRREC
+0024                J         @RETADR
+0000                USE       CDATA
+0000      RETADR    RESW      1
+0003      LENGTH    RESW      1
+0000                USE       CBLKS
+0000      BUFFER    RESB      4096
+1000      BUFEND    EQU       *
+1000      MAXLEN    EQU       BUFEND-BUFFER
+0027                USE       
+0027      RDREC     CLEAR     X
+0029                CLEAR     A
+002B                CLEAR     S
+002D                +LDT      #MAXLEN
+0031      RLOOP     TD        INPUT
+0034                JEQ       RLOOP
+0037                RD        INPUT
+003A                COMPR     A,S
+003C                JEQ       EXIT
+003F                STCH      BUFFER,X
+0042                TIXR      T
+0044                JLT       RLOOP
+0047      EXIT      STX       LENGTH
+004A                RSUB      
+0006                USE       CDATA
+0006      INPUT     BYTE      X'F1'
+004D                USE       
+004D      WRREC     CLEAR     X
+004F                LDT       LENGTH
+0052      WLOOP     TD        =X'05'
+0055                JEQ       WLOOP
+0058                LDCH      BUFFER,X
+005B                WD        =X'05'
+005E                TIXR      T
+0060                JLT       WLOOP
+0063                RSUB      
+0007                USE       CDATA
+                    LTORG     
+0007      *         =C'EOF'   
+000A      *         =X'05'    
+                    END       FIRST
+
+SYMTAB
+SYMBOL    ADDRESS  TYPE
+COPY      000000   relative
+FIRST     000000   relative
+CLOOP     000003   relative
+ENDFIL    000015   relative
+RETADR    000066   relative
+LENGTH    000069   relative
+BUFFER    000071   relative
+BUFEND    001071   relative
+MAXLEN    001000   absolute
+RDREC     000027   relative
+RLOOP     000031   relative
+EXIT      000047   relative
+INPUT     00006C   relative
+WRREC     00004D   relative
+WLOOP     000052   relative
+
+LITTAB
+LITERAL     VALUE       LENGTH  ADDRESS
+=C'EOF'     454F46      3       00006D
+=X'05'      05          1       000070
+
+PROGRAM BLOCKS
+NAME        NUMBER  ADDRESS  LENGTH
+(default)   0       000000   000066
+CDATA       1       000066   00000B
+CBLKS       2       000071   001000
+
+

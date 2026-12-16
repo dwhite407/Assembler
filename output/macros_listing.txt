@@ -1,0 +1,85 @@
+SIC/XE assembly listing for c:\Users\Drew\Downloads\Assembler\input\macros.txt
+
+LINE    LOC    SYMBOL    OPERATION  OPERAND                  OBJECT CODE  COMMENT
+-----------------------------------------------------------------------------------------------------
+1       0000   COPY      START      0                                     .COPY FILE FROM INPUT TO OUTPUT
+2              RDBUFF    MACRO      &INDEV,&BUFADR,&RECLTH
+3              .
+4              . MACRO TO READ RECORD INTO BUFFER
+5              .
+6                        CLEAR      X                                     .CLEAR LOOP COUNTER
+7                        CLEAR      A
+8                        CLEAR      S
+9                        +LDT       #4096                                 .SETMAXIMUM RECORD LENGTH
+10                       TD         =X'&INDEV'                            .TEST INPUT DEVICE
+11                       JEQ        *-3                                   .LOOP UNTIL READY
+12                       RD         =X'&INDEV'                            .READ CHARACTER INTO REG A
+13                       COMPR      A,S                                   .TEST FOR END OF RECORD
+14                       JEQ        *+11                                  .EXIT LOOP IF EOR
+15                       STCH       &BUFADR,X                             .STORE CHARACTER IN BUFFER
+16                       TIXR       T                                     .LOOP UNLESS MAXIMUM LENGTH HAS BEEN REACHED
+17                       JLT        *-19
+18                       STX        &RECLTH                               .SAVE RECORD LENGTH
+19                       MEND
+20             WRBUFF    MACRO      &OUTDEV,&BUFADR,&RECLTH
+21             .
+22             . MACRO TO WRITE RECORD FROM BUFFER
+23             .
+24                       CLEAR      X                                     .CLEAR LOOP COUNTER
+25                       LDT        &RECLTH
+26                       LDCH       &BUFADR,X                             .GET CHARACTER FROM BUFFER
+27                       TD         =X'&OUTDEV'                           .TEST OUTPUT DEVICE
+28                       JEQ        *-3                                   .LOOP UNTIL READY
+29                       WD         =X'&OUTDEV'                           .WRITE CHARACTER
+30                       TIXR       T                                     .LOOP UNTIL ALL CHARACTERS HAVE BEEN WRITTEN
+31                       JLT        *-14
+32                       MEND
+33             .
+34             . MAIN PROGRAM
+35             .
+36      0000   FIRST     STL        RETADR                   172066       .SAVE RETURN ADDRESS
+37      0003   CLOOP     RDBUFF     F1,BUFFER,LENGTH                      .READ RECORD INTO BUFFER
+37.1    0003             CLEAR      X                        B410         .CLEAR LOOP COUNTER
+37.2    0005             CLEAR      A                        B400
+37.3    0007             CLEAR      S                        B440
+37.4    0009             +LDT       #4096                    75101000     .SETMAXIMUM RECORD LENGTH
+37.5    000D             TD         =X'F1'                   E32057       .TEST INPUT DEVICE
+37.6    0010             JEQ        *-3                      332FFA       .LOOP UNTIL READY
+37.7    0013             RD         =X'F1'                   DB2051       .READ CHARACTER INTO REG A
+37.8    0016             COMPR      A,S                      A004         .TEST FOR END OF RECORD
+37.9    0018             JEQ        *+11                     332008       .EXIT LOOP IF EOR
+37.10   001B             STCH       BUFFER,X                 57A051       .STORE CHARACTER IN BUFFER
+37.11   001E             TIXR       T                        B850         .LOOP UNLESS MAXIMUM LENGTH HAS BEEN REACHED
+37.12   0020             JLT        *-19                     3B2FEA
+37.13   0023             STX        LENGTH                   132046       .SAVE RECORD LENGTH
+38      0026             LDA        LENGTH                   032043       .TEST FOR END OF FILE
+39      0029             COMP       #0                       290000
+40      002C             JEQ        ENDFIL                   332019       .EXIT IF EOF FOUND
+41      002F             WRBUFF     05,BUFFER,LENGTH                      .WRITE OUTPUT RECORD
+41.1    002F             CLEAR      X                        B410         .CLEAR LOOP COUNTER
+41.2    0031             LDT        LENGTH                   772038
+41.3    0034             LDCH       BUFFER,X                 53A038       .GET CHARACTER FROM BUFFER
+41.4    0037             TD         =X'05'                   E3202E       .TEST OUTPUT DEVICE
+41.5    003A             JEQ        *-3                      332FFA       .LOOP UNTIL READY
+41.6    003D             WD         =X'05'                   DF2028       .WRITE CHARACTER
+41.7    0040             TIXR       T                        B850         .LOOP UNTIL ALL CHARACTERS HAVE BEEN WRITTEN
+41.8    0042             JLT        *-14                     3B2FEF
+42      0045             J          CLOOP                    3F2FBB       .LOOP
+43      0048   ENDFIL    WRBUFF     05,BUFFER,THREE                       .WRITE OUTPUT RECORD
+43.1    0048             CLEAR      X                        B410         .CLEAR LOOP COUNTER
+43.2    004A             LDT        THREE                    772017
+43.3    004D             LDCH       BUFFER,X                 53A01F       .GET CHARACTER FROM BUFFER
+43.4    0050             TD         =X'05'                   E32015       .TEST OUTPUT DEVICE
+43.5    0053             JEQ        *-3                      332FFA       .LOOP UNTIL READY
+43.6    0056             WD         =X'05'                   DF200F       .WRITE CHARACTER
+43.7    0059             TIXR       T                        B850         .LOOP UNTIL ALL CHARACTERS HAVE BEEN WRITTEN
+43.8    005B             JLT        *-14                     3B2FEF
+44      005E             J          @RETADR                  3E2008
+45      0061   EOF       BYTE       C'EOF'                   454F46
+46      0064   THREE     WORD       3                        000003
+        0067   *         =X'F1'                              F1
+        0068   *         =X'05'                              05
+47      0069   RETADR    RESW       1
+48      006C   LENGTH    RESW       1                                     .LENGTH OF RECORD
+49      006F   BUFFER    RESB       4096                                  .4096-BYTE BUFFER AREA
+50                       END        FIRST

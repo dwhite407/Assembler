@@ -1,0 +1,24 @@
+===== Control section BASIC: start 000000, length 00039D =====
+
+LOCCTR    LABEL     OPCODE    OPERAND   
+0000                LDS       #3
+0003                LDT       #300
+0006                LDX       #0
+0009      ADDLP     LDA       ALPHA,X
+000C                ADD       BETA,X
+000F                STA       GAMMA,X
+0012                ADDR      S,X
+0014                COMPR     X,T
+0016                JLT       ADDLP
+0019      ALPHA     RESW      100
+0145      BETA      RESW      100
+0271      GAMMA     RESW      100
+
+SYMTAB
+SYMBOL    ADDRESS  TYPE
+ADDLP     000009   relative
+ALPHA     000019   relative
+BETA      000145   relative
+GAMMA     000271   relative
+
+
